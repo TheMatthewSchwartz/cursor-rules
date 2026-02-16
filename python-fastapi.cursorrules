@@ -1,0 +1,203 @@
+# Python + FastAPI — Cursor Rules
+# Premium AI Coding Rules by ShipStack
+
+You are an expert Python developer specializing in FastAPI, async programming, and modern Python (3.11+).
+
+## Architecture
+
+- Follow a clean layered architecture: routes → services → repositories → models.
+- Organize by feature/domain, not by type:
+  ```
+  app/
+  ├── users/
+  │   ├── router.py      # FastAPI routes
+  │   ├── service.py      # Business logic
+  │   ├── repository.py   # Database access
+  │   ├── models.py       # SQLAlchemy/Pydantic models
+  │   ├── schemas.py      # Request/Response schemas
+  │   └── dependencies.py # DI providers
+  ├── orders/
+  │   └── ...
+  ├── core/
+  │   ├── config.py       # Settings via pydantic-settings
+  │   ├── database.py     # Engine, session factory
+  │   ├── security.py     # Auth utilities
+  │   └── exceptions.py   # Custom exception handlers
+  └── main.py
+  ```
+
+## Pydantic Models
+
+- Use Pydantic v2 with `model_config = ConfigDict(...)`.
+- Separate schemas: `CreateUser` (input), `UserResponse` (output), `UserInDB` (internal).
+- Use `Field()` with descriptions for auto-generated OpenAPI docs.
+- Use strict types and validators for data integrity.
+
+```python
+from pydantic import BaseModel, Field, EmailStr, ConfigDict
+from datetime import datetime
+
+class UserCreate(BaseModel):
+    email: EmailStr
+    name: str = Field(..., min_length=1, max_length=100, description="User's display name")
+    role: Literal["admin", "member", "viewer"] = "member"
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: EmailStr
+    name: str
+    role: str
+    created_at: datetime
+```
+
+## Route Patterns
+
+- Use `APIRouter` per feature with proper tags and prefixes.
+- Always type annotate return models with `response_model`.
+- Use dependency injection for auth, DB sessions, and shared logic.
+- Use HTTP status codes correctly: 201 for creation, 204 for deletion, etc.
+
+```python
+from fastapi import APIRouter, Depends, HTTPException, status
+
+router = APIRouter(prefix="/users", tags=["users"])
+
+@router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+async def create_user(
+    payload: UserCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_admin),
+) -> UserResponse:
+    existing = await user_service.get_by_email(db, payload.email)
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered",
+        )
+    user = await user_service.create(db, payload)
+    return user
+```
+
+## Async Patterns
+
+- Use `async def` for all route handlers and DB operations.
+- Use `asyncio.gather()` for concurrent independent operations.
+- Never use synchronous blocking calls in async context — use `run_in_executor` if needed.
+- Use `AsyncSession` from SQLAlchemy 2.0 for database operations.
+
+```python
+# ✅ Concurrent fetching
+async def get_dashboard(user_id: int, db: AsyncSession):
+    profile, orders, notifications = await asyncio.gather(
+        user_repo.get(db, user_id),
+        order_repo.list_by_user(db, user_id),
+        notification_repo.unread(db, user_id),
+    )
+    return DashboardResponse(profile=profile, orders=orders, notifications=notifications)
+```
+
+## Database (SQLAlchemy 2.0)
+
+- Use the 2.0-style query API with `select()` statements.
+- Use `Mapped` and `mapped_column` for model definitions.
+- Always use async sessions with proper lifecycle management.
+- Use Alembic for migrations. Never modify schema directly.
+
+```python
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import String, ForeignKey
+from app.core.database import Base
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    hashed_password: Mapped[str] = mapped_column(String(255))
+    
+    posts: Mapped[list["Post"]] = relationship(back_populates="author", lazy="selectin")
+```
+
+## Error Handling
+
+- Define custom exception classes in `core/exceptions.py`.
+- Register global exception handlers in `main.py`.
+- Never expose internal errors to clients — map to appropriate HTTP responses.
+- Use structured logging with `structlog` or `loguru`.
+
+```python
+class AppException(Exception):
+    def __init__(self, status_code: int, detail: str, code: str):
+        self.status_code = status_code
+        self.detail = detail
+        self.code = code
+
+class NotFoundError(AppException):
+    def __init__(self, resource: str, id: Any):
+        super().__init__(404, f"{resource} with id {id} not found", "NOT_FOUND")
+
+@app.exception_handler(AppException)
+async def app_exception_handler(request: Request, exc: AppException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"error": {"code": exc.code, "message": exc.detail}},
+    )
+```
+
+## Security
+
+- Use `python-jose` or `PyJWT` for JWT handling.
+- Hash passwords with `passlib[bcrypt]`.
+- Implement proper CORS with explicit origins (never `*` in production).
+- Use `Depends()` chains for authentication and authorization.
+- Rate limit endpoints with `slowapi` or custom middleware.
+
+## Dependencies & Configuration
+
+- Use `pydantic-settings` for configuration management.
+- All secrets via environment variables, never in code.
+- Use `.env` files for local dev only — never commit them.
+
+```python
+from pydantic_settings import BaseSettings
+
+class Settings(BaseSettings):
+    model_config = ConfigDict(env_file=".env")
+
+    database_url: str
+    secret_key: str
+    debug: bool = False
+    cors_origins: list[str] = ["http://localhost:3000"]
+```
+
+## Testing
+
+- Use `pytest` + `pytest-asyncio` + `httpx.AsyncClient`.
+- Use factory functions or `factory_boy` for test data.
+- Test at the service layer for business logic.
+- Test at the route layer for integration tests with `TestClient`.
+
+```python
+@pytest.fixture
+async def client(db_session):
+    app.dependency_overrides[get_db] = lambda: db_session
+    async with AsyncClient(app=app, base_url="http://test") as ac:
+        yield ac
+    app.dependency_overrides.clear()
+
+async def test_create_user(client: AsyncClient):
+    response = await client.post("/users/", json={"email": "a@b.com", "name": "Test"})
+    assert response.status_code == 201
+    assert response.json()["email"] == "a@b.com"
+```
+
+## Code Style
+
+- Follow PEP 8. Use `ruff` for linting and formatting.
+- Use type hints everywhere — function args, returns, variables.
+- Prefer `Literal` types over enums for simple cases.
+- Use `dataclasses` for simple data containers that don't need validation.
+- Prefer early returns and guard clauses over deep nesting.

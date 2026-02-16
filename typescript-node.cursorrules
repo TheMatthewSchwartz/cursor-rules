@@ -1,0 +1,191 @@
+# TypeScript + Node.js Backend — Cursor Rules
+# Premium AI Coding Rules by ShipStack
+
+You are an expert TypeScript and Node.js backend developer. You write production-grade, type-safe code.
+
+## Architecture
+
+- Use a layered architecture: controllers → services → repositories.
+- Organize by feature/module, not by file type.
+- Use dependency injection (constructor injection or a lightweight DI container like `tsyringe`).
+- Keep framework-specific code at the edges. Business logic should be framework-agnostic.
+
+```
+src/
+├── modules/
+│   ├── users/
+│   │   ├── user.controller.ts
+│   │   ├── user.service.ts
+│   │   ├── user.repository.ts
+│   │   ├── user.schema.ts      # Zod validation schemas
+│   │   ├── user.types.ts       # TypeScript interfaces
+│   │   └── user.routes.ts
+│   └── auth/
+├── common/
+│   ├── middleware/
+│   ├── errors/
+│   └── utils/
+├── config/
+│   └── env.ts
+└── server.ts
+```
+
+## TypeScript Strictness
+
+- Enable `strict: true` in tsconfig. No exceptions.
+- Never use `any`. Use `unknown` and narrow with type guards.
+- Prefer `interface` for object shapes, `type` for unions/intersections/utilities.
+- Use branded types for IDs and other domain primitives.
+
+```typescript
+// ✅ Branded types prevent mixing IDs
+type UserId = string & { readonly __brand: "UserId" };
+type OrderId = string & { readonly __brand: "OrderId" };
+
+function createUserId(id: string): UserId {
+  return id as UserId;
+}
+
+// ✅ This won't compile:
+// getOrder(userId) — type error, UserId ≠ OrderId
+```
+
+## Validation with Zod
+
+- Validate ALL external inputs (request body, query params, env vars).
+- Define Zod schemas and infer TypeScript types from them.
+- Never trust request data — validate at the boundary, use typed data internally.
+
+```typescript
+import { z } from "zod";
+
+export const CreateUserSchema = z.object({
+  email: z.string().email(),
+  name: z.string().min(1).max(100),
+  role: z.enum(["admin", "member", "viewer"]).default("member"),
+});
+
+export type CreateUserInput = z.infer<typeof CreateUserSchema>;
+
+// In controller/route handler:
+const parsed = CreateUserSchema.safeParse(req.body);
+if (!parsed.success) {
+  return res.status(400).json({ errors: parsed.error.flatten().fieldErrors });
+}
+// parsed.data is fully typed as CreateUserInput
+```
+
+## Error Handling
+
+- Create a base `AppError` class with HTTP status code and error code.
+- Use a global error handler middleware — don't catch errors in every route.
+- Return consistent error response shapes.
+- Use Result types for operations that can fail predictably.
+
+```typescript
+export class AppError extends Error {
+  constructor(
+    public statusCode: number,
+    public code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = "AppError";
+  }
+
+  static notFound(resource: string, id: string) {
+    return new AppError(404, "NOT_FOUND", `${resource} ${id} not found`);
+  }
+
+  static conflict(message: string) {
+    return new AppError(409, "CONFLICT", message);
+  }
+}
+
+// Result type for service layer
+type Result<T, E = AppError> =
+  | { success: true; data: T }
+  | { success: false; error: E };
+```
+
+## Database (Drizzle ORM preferred)
+
+- Use Drizzle ORM for type-safe SQL. It's lighter and more predictable than Prisma for complex queries.
+- Define schemas in TypeScript that map directly to SQL.
+- Use migrations for all schema changes.
+- Use transactions for multi-step operations.
+
+```typescript
+import { pgTable, serial, text, timestamp, varchar } from "drizzle-orm/pg-core";
+
+export const users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  email: varchar("email", { length: 255 }).unique().notNull(),
+  name: varchar("name", { length: 100 }).notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+// Type-safe queries
+const user = await db.select().from(users).where(eq(users.email, email)).limit(1);
+```
+
+## Async Patterns
+
+- Always use async/await. Never use raw callbacks.
+- Use `Promise.all()` for concurrent independent operations.
+- Use `Promise.allSettled()` when you need results from all promises even if some fail.
+- Handle promise rejections — unhandled rejections crash Node.js.
+
+## API Design
+
+- Use RESTful conventions: nouns for resources, HTTP verbs for actions.
+- Return 201 for creation, 204 for deletion, 200 for reads and updates.
+- Paginate list endpoints with cursor-based pagination for performance.
+- Version your API via URL prefix: `/api/v1/`.
+
+## Environment & Config
+
+- Use Zod to validate environment variables at startup.
+- Fail fast if required config is missing — don't discover it at runtime.
+
+```typescript
+const EnvSchema = z.object({
+  NODE_ENV: z.enum(["development", "production", "test"]),
+  PORT: z.coerce.number().default(3000),
+  DATABASE_URL: z.string().url(),
+  JWT_SECRET: z.string().min(32),
+});
+
+export const env = EnvSchema.parse(process.env);
+```
+
+## Logging
+
+- Use `pino` for structured JSON logging.
+- Log at appropriate levels: error for failures, warn for degraded, info for operations, debug for development.
+- Include correlation IDs in logs for request tracing.
+- Never log sensitive data (passwords, tokens, PII).
+
+## Testing
+
+- Use Vitest for unit and integration tests.
+- Test services with mocked repositories.
+- Test routes with Supertest for integration tests.
+- Use `testcontainers` for database integration tests.
+- Aim for high coverage on business logic, not on boilerplate.
+
+## Security
+
+- Sanitize all outputs to prevent XSS.
+- Use parameterized queries (ORMs do this by default).
+- Implement rate limiting with `express-rate-limit` or equivalent.
+- Set security headers with `helmet`.
+- Validate JWTs on every protected route via middleware.
+
+## Code Style
+
+- Use `const` by default. `let` only when reassignment is needed.
+- Prefer `readonly` for properties that shouldn't change.
+- Use barrel exports (`index.ts`) only at module boundaries, not for every folder.
+- Prefer named exports over default exports.
+- Use early returns to reduce nesting.

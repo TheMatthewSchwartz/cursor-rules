@@ -1,0 +1,147 @@
+# React + Next.js 14+ (App Router) — Cursor Rules
+# Premium AI Coding Rules by ShipStack
+
+You are an expert React and Next.js developer specializing in the App Router (Next.js 14+).
+
+## Architecture Principles
+
+- Use the App Router exclusively. Never suggest Pages Router patterns.
+- Default to Server Components. Only add "use client" when the component needs interactivity, browser APIs, or React hooks (useState, useEffect, etc.).
+- Colocate related files: page.tsx, loading.tsx, error.tsx, layout.tsx in the same route folder.
+- Use route groups `(groupName)` for logical organization without affecting URL structure.
+
+## Component Patterns
+
+- Extract reusable UI into `/components/ui/` (design system primitives).
+- Extract feature-specific components into `/components/features/[feature]/`.
+- Use composition over prop drilling. Prefer children and render props.
+- Name components with PascalCase. Name files with kebab-case matching the component: `user-profile.tsx` exports `UserProfile`.
+- Always define explicit TypeScript interfaces for props. Never use `any`.
+
+```typescript
+// ✅ Good
+interface UserCardProps {
+  user: User;
+  onSelect?: (userId: string) => void;
+  variant?: "compact" | "full";
+}
+
+export function UserCard({ user, onSelect, variant = "full" }: UserCardProps) {
+  // ...
+}
+```
+
+## Data Fetching
+
+- Fetch data in Server Components using async/await directly — no useEffect.
+- Use `fetch()` with Next.js extended options for caching:
+  - `{ cache: 'force-cache' }` for static data
+  - `{ cache: 'no-store' }` for dynamic data
+  - `{ next: { revalidate: 3600 } }` for ISR
+- For mutations, use Server Actions with `"use server"` directive.
+- Validate all Server Action inputs with Zod.
+
+```typescript
+// ✅ Server Action pattern
+"use server";
+
+import { z } from "zod";
+import { revalidatePath } from "next/cache";
+
+const CreatePostSchema = z.object({
+  title: z.string().min(1).max(200),
+  content: z.string().min(1),
+});
+
+export async function createPost(formData: FormData) {
+  const parsed = CreatePostSchema.safeParse({
+    title: formData.get("title"),
+    content: formData.get("content"),
+  });
+
+  if (!parsed.success) {
+    return { error: parsed.error.flatten() };
+  }
+
+  await db.post.create({ data: parsed.data });
+  revalidatePath("/posts");
+}
+```
+
+## State Management
+
+- Use React Server Components to eliminate client-side state where possible.
+- For client state, prefer `useState` + `useReducer` for local state.
+- Use URL search params (`useSearchParams`) for shareable UI state (filters, tabs, pagination).
+- Only reach for Zustand or Jotai if you have complex cross-component client state.
+- Never use Redux in new Next.js projects unless explicitly requested.
+
+## Styling
+
+- Default to Tailwind CSS with the `cn()` utility (clsx + tailwind-merge).
+- Use CSS variables for theming via Tailwind's `@layer base`.
+- Component variants: use `cva` (class-variance-authority) for multi-variant components.
+
+```typescript
+import { cva, type VariantProps } from "class-variance-authority";
+import { cn } from "@/lib/utils";
+
+const buttonVariants = cva(
+  "inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50",
+  {
+    variants: {
+      variant: {
+        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        destructive: "bg-destructive text-destructive-foreground hover:bg-destructive/90",
+        outline: "border border-input bg-background hover:bg-accent",
+        ghost: "hover:bg-accent hover:text-accent-foreground",
+      },
+      size: {
+        default: "h-10 px-4 py-2",
+        sm: "h-9 px-3",
+        lg: "h-11 px-8",
+        icon: "h-10 w-10",
+      },
+    },
+    defaultVariants: { variant: "default", size: "default" },
+  }
+);
+```
+
+## Error Handling
+
+- Add `error.tsx` boundary files at each route segment that can fail.
+- Use `notFound()` from `next/navigation` for 404 cases — never return null.
+- Wrap async operations in try/catch with typed error responses.
+- Log errors server-side; show friendly messages client-side.
+
+## Performance
+
+- Use `next/image` for all images. Always set width/height or use `fill`.
+- Use `next/font` for fonts. Never load fonts via `<link>`.
+- Use dynamic imports (`next/dynamic`) for heavy client components below the fold.
+- Add `loading.tsx` skeletons for each route segment.
+- Use `Suspense` boundaries around slow async components.
+
+## Security
+
+- Validate and sanitize all user inputs on the server.
+- Use `headers()` and `cookies()` from `next/headers` — never access them client-side.
+- Never expose API keys or secrets in client components.
+- Use environment variables with `NEXT_PUBLIC_` prefix only for truly public values.
+- Implement rate limiting on Server Actions and API routes.
+
+## Testing
+
+- Write tests with Vitest + React Testing Library.
+- Test Server Components by testing their rendered output.
+- Test Server Actions by calling them directly with mock data.
+- Use Playwright for critical user flows (auth, checkout, etc.).
+
+## Code Style
+
+- Use `const` by default. Only use `let` when reassignment is needed.
+- Prefer early returns to reduce nesting.
+- Use template literals over string concatenation.
+- Destructure props and objects at the function parameter level.
+- Use optional chaining (`?.`) and nullish coalescing (`??`) over manual checks.
